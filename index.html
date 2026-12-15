@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>수업 게시판</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gothic+A1:wght@400;500;700;800&display=swap">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script>
+/* ▼ 설정: Apps Script 웹 앱 주소를 따옴표 안에 붙여 넣으세요. */
+const API_URL = 'https://script.google.com/macros/s/AKfycbxdsiOYXlyIzuuSG2yOMp0ow7m0ljNOEUrR6JPjUDYhdXt6Cr03oSVmuShj3fWfMYbayA/exec';
+</script>
+<style>
+  :root { --ink:#161A33; --muted:#6B7080; --line:#C7CAD3; --soft:#F5F5F2; --green:#3E8A68; --red:#C8463C; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family:'Gothic A1','Apple SD Gothic Neo','Malgun Gothic',sans-serif; color:var(--ink); background:#fff; line-height:1.5; }
+  main { max-width:1100px; margin:0 auto; padding:28px 20px 60px; }
+  h1 { font-size:26px; font-weight:800; margin:0 0 4px; }
+  h2 { font-size:19px; font-weight:700; margin:0 0 12px; }
+  .label { color:var(--green); font-weight:700; font-size:15px; min-height:22px; }
+  .muted { color:var(--muted); font-size:14px; }
+  .panel { background:var(--soft); border:1px solid var(--line); border-radius:12px; padding:20px; margin-top:20px; }
+  textarea, input[type=text], input[type=password], select { width:100%; font:inherit; font-size:17px; color:var(--ink); background:#fff; border:1.5px solid var(--ink); border-radius:10px; padding:12px 14px; }
+  textarea { min-height:190px; resize:vertical; }
+  button { font:inherit; font-size:16px; font-weight:700; border-radius:999px; border:1.5px solid var(--ink); background:var(--ink); color:#fff; padding:11px 24px; cursor:pointer; }
+  button.ghost { background:#fff; color:var(--ink); }
+  button:disabled { opacity:.45; cursor:default; }
+  .row { display:flex; gap:12px; flex-wrap:wrap; align-items:center; }
+  .row > .grow { flex:1; min-width:220px; }
+  .big { font-size:64px; font-weight:800; line-height:1.1; }
+  .err { color:var(--red); font-weight:700; min-height:22px; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(260px,1fr)); gap:16px; margin-top:20px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:12px; padding:18px 20px; font-size:20px; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .qrwrap { display:flex; gap:28px; flex-wrap:wrap; align-items:center; }
+  #qr { background:#fff; padding:12px; border:1px solid var(--line); border-radius:12px; min-width:60px; min-height:60px; }
+  .link { font-size:18px; font-weight:700; overflow-wrap:anywhere; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+
+<!-- 학생 화면 -->
+<section id="student" hidden>
+  <h1>수업 게시판</h1>
+  <p class="label" id="s-label"></p>
+  <p class="muted" id="s-loading" role="status" hidden>수업을 확인하고 있습니다.</p>
+  <div id="s-form" hidden>
+    <p class="muted">이름은 적지 않습니다. 생각을 자유롭게 적어 주세요.</p>
+    <textarea id="s-text" maxlength="1000" aria-label="내 생각 적기"></textarea>
+    <div class="row" style="margin-top:14px">
+      <button id="s-send">보내기</button>
+      <span class="err" id="s-err" role="status"></span>
+    </div>
+  </div>
+  <div id="s-done" class="panel" hidden>
+    <h2>보냈습니다.</h2>
+    <button class="ghost" id="s-again">하나 더 쓰기</button>
+  </div>
+  <div id="s-closed" class="panel" hidden>
+    <h2>지금은 열려 있지 않습니다.</h2>
+    <p class="muted">선생님이 시작하면 다시 들어와 주세요.</p>
+    <button class="ghost" id="s-retry">다시 확인</button>
+  </div>
+  <div id="s-error" class="panel" hidden>
+    <h2>연결하지 못했습니다.</h2>
+    <p class="muted" role="status">인터넷 연결을 확인하고 잠시 후 다시 눌러 주세요.</p>
+    <button class="ghost" id="s-error-retry">다시 확인</button>
+  </div>
+</section>
+
+<!-- 교사 화면: 주소 끝에 ?teacher 를 붙여 엽니다 -->
+<section id="teacher" hidden>
+  <h1>수업 게시판 · 교사용</h1>
+  <p class="err" id="t-err" role="status"></p>
+
+  <div class="panel" id="t-login" hidden>
+    <h2>비밀번호</h2>
+    <p class="muted">처음 설정한 교사용 비밀번호를 입력하세요. 저장할 수 있는 기기에서는 다음에도 기억합니다.</p>
+    <div class="row">
+      <input class="grow" type="password" id="t-key" aria-label="비밀번호" autocomplete="current-password">
+      <button id="t-key-save">확인</button>
+    </div>
+  </div>
+
+  <div id="t-main" hidden>
+    <div class="panel">
+      <h2>새 수업 시작</h2>
+      <p class="muted">레이블을 적고 시작하면 이전 수업은 닫히고, 답은 레이블과 함께 시트에 남습니다.</p>
+      <div class="row">
+        <input class="grow" type="text" id="t-label" maxlength="100" placeholder="예: 이상한 주사위 12월 20일" aria-label="수업 레이블">
+        <button id="t-new">새 수업 시작</button>
+      </div>
+    </div>
+
+    <div class="panel" id="t-live" hidden>
+      <h2><span id="t-session-state">진행 중</span>: <span id="t-live-label"></span></h2>
+      <div class="qrwrap">
+        <div id="qr" aria-label="학생용 QR코드"></div>
+        <div>
+          <p class="muted">학생용 주소</p>
+          <p class="link" id="t-link"></p>
+          <p class="muted" style="margin-top:18px">제출된 답</p>
+          <p class="big" id="t-count" aria-live="polite">0</p>
+        </div>
+      </div>
+      <div class="row" style="margin-top:18px">
+        <button id="t-reveal">공개</button>
+        <button class="ghost" id="t-hide">가리기</button>
+        <button class="ghost" id="t-close">받기 종료</button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>지난 수업 보기</h2>
+      <div class="row">
+        <select class="grow" id="t-past" aria-label="지난 수업 고르기"></select>
+        <button class="ghost" id="t-past-show">보기</button>
+      </div>
+    </div>
+
+    <p class="label" id="t-showing" style="margin-top:24px"></p>
+    <div class="cards" id="t-cards"></div>
+    <p style="margin-top:28px"><button class="ghost" id="t-logout">비밀번호 지우기</button></p>
+  </div>
+</section>
+
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const isTeacher = new URLSearchParams(location.search).has('teacher');
+const studentUrl = location.origin + location.pathname;
+const KEY_NAME = 'classBoardKey';
+
+function store(k, v) { try { if (v === null) localStorage.removeItem(k); else if (v !== undefined) localStorage.setItem(k, v); return localStorage.getItem(k); } catch (e) { return null; } }
+async function request(url, options = {}) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 25000);
+  try {
+    const r = await fetch(url, { redirect: 'follow', cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', ...options, signal: controller.signal });
+    if (!r.ok) throw new Error('http');
+    return await r.json();
+  } finally { clearTimeout(timeout); }
+}
+async function apiGet(params) {
+  return request(API_URL + '?' + new URLSearchParams(params));
+}
+async function apiPost(body) {
+  // text/plain 으로 보내야 Apps Script 웹 앱이 브라우저 요청을 그대로 받습니다.
+  return request(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) });
+}
+function notConfigured() { return !/^https:\/\//.test(API_URL); }
+
+/* ---------- 학생 ---------- */
+let session = null, studentLoadEpoch = 0, sending = false;
+async function studentLoad() {
+  const epoch = ++studentLoadEpoch;
+  session = null;
+  $('s-form').hidden = $('s-done').hidden = $('s-closed').hidden = $('s-error').hidden = true;
+  $('s-loading').hidden = false;
+  $('s-label').textContent = '';
+  $('s-err').textContent = '';
+  if (notConfigured()) { $('s-loading').hidden = true; $('s-error').hidden = false; return; }
+  try {
+    const d = await apiGet({ action: 'current' });
+    if (epoch !== studentLoadEpoch) return;
+    if (d.ok && d.open) { session = d.session; $('s-label').textContent = d.label; $('s-form').hidden = false; $('s-text').focus(); }
+    else if (d.ok && !d.open) $('s-closed').hidden = false;
+    else $('s-error').hidden = false;
+  } catch (e) {
+    if (epoch === studentLoadEpoch) $('s-error').hidden = false;
+  } finally {
+    if (epoch === studentLoadEpoch) $('s-loading').hidden = true;
+  }
+}
+async function studentSend() {
+  if (sending || !session) return;
+  const text = $('s-text').value.trim();
+  $('s-err').textContent = '';
+  if (!text) { $('s-err').textContent = '내용을 적어 주세요.'; return; }
+  const epoch = studentLoadEpoch;
+  const submittedSession = session;
+  sending = true;
+  $('s-send').disabled = true;
+  $('s-text').disabled = true;
+  try {
+    const d = await apiPost({ action: 'submit', session: submittedSession, text });
+    if (epoch !== studentLoadEpoch) return;
+    if (d.ok) { $('s-text').value = ''; $('s-form').hidden = true; $('s-done').hidden = false; }
+    else if (d.error === 'closed') { session = null; $('s-form').hidden = true; $('s-closed').hidden = false; }
+    else $('s-err').textContent = '보내지 못했습니다. 다시 눌러 주세요.';
+  } catch (e) {
+    if (epoch === studentLoadEpoch) $('s-err').textContent = '전송 결과를 확인하지 못했습니다. 다시 보내면 같은 글이 두 번 저장될 수 있습니다.';
+  } finally {
+    sending = false;
+    $('s-send').disabled = false;
+    $('s-text').disabled = false;
+  }
+}
+
+/* ---------- 교사 ---------- */
+let key = null, live = null, displaySession = null, sessions = [];
+let revealed = false, timer = null, authorized = false, busy = false;
+let viewEpoch = 0, authLoadEpoch = 0, operationEpoch = 0, refreshMessage = false;
+const inFlightRefresh = new Set();
+function tErr(m) { $('t-err').textContent = m || ''; refreshMessage = false; }
+function showCards(list, title) {
+  $('t-showing').textContent = title;
+  const box = $('t-cards'); box.textContent = '';
+  list.forEach(r => { const c = document.createElement('div'); c.className = 'card'; c.textContent = r.text; box.appendChild(c); });
+}
+function clearCards() { $('t-showing').textContent = ''; $('t-cards').textContent = ''; }
+function stopPolling() { clearInterval(timer); timer = null; }
+function invalidateView() { ++viewEpoch; stopPolling(); }
+function updateControls() {
+  $('t-new').disabled = busy || !authorized;
+  $('t-reveal').disabled = busy || !authorized || !displaySession;
+  $('t-hide').disabled = !displaySession;
+  $('t-close').disabled = busy || !authorized || !live || !displaySession || live.id !== displaySession.id || live.status !== 'open';
+  $('t-past').disabled = busy || !authorized;
+  $('t-past-show').disabled = busy || !authorized || !sessions.length;
+}
+function clearTeacherView() {
+  invalidateView();
+  live = displaySession = null;
+  sessions = [];
+  revealed = authorized = busy = false;
+  clearCards();
+  $('t-count').textContent = '0';
+  $('t-past').textContent = '';
+  $('t-live').hidden = true;
+  $('t-main').hidden = true;
+  $('t-login').hidden = false;
+  $('t-key-save').disabled = false;
+  updateControls();
+}
+function authFailed(requestKey) {
+  if (key !== requestKey) return;
+  ++authLoadEpoch;
+  ++operationEpoch;
+  key = null;
+  store(KEY_NAME, null);
+  clearTeacherView();
+  tErr('비밀번호가 맞지 않거나 변경되었습니다. 다시 입력해 주세요.');
+}
+function currentView(epoch, sessionId, requestKey) {
+  return authorized && key === requestKey && viewEpoch === epoch && displaySession && displaySession.id === sessionId;
+}
+function startPolling() {
+  stopPolling();
+  if (authorized && !busy && displaySession && displaySession.status === 'open') timer = setInterval(refreshCount, 5000);
+}
+function selectDisplay(s, show = false) {
+  invalidateView();
+  displaySession = s ? { ...s } : null;
+  revealed = show;
+  clearCards();
+  $('t-count').textContent = s ? '…' : '0';
+  renderDisplay();
+}
+async function teacherLoad(options = {}) {
+  tErr('');
+  if (notConfigured()) { clearTeacherView(); tErr('게시판 연결 주소가 아직 설정되지 않았습니다.'); return false; }
+  key = key || store(KEY_NAME);
+  if (!key) { clearTeacherView(); return false; }
+  const requestKey = key;
+  const loadEpoch = ++authLoadEpoch;
+  const selectedId = options.selectedId === undefined ? (displaySession && displaySession.id) : options.selectedId;
+  $('t-key-save').disabled = true;
+  try {
+    const d = await apiGet({ action: 'sessions', key: requestKey });
+    if (loadEpoch !== authLoadEpoch || requestKey !== key) return false;
+    if (!d.ok) {
+      if (d.error === 'auth') authFailed(requestKey);
+      else { if (!authorized) $('t-login').hidden = false; tErr('수업 목록을 불러오지 못했습니다. 잠시 후 다시 확인해 주세요.'); }
+      return false;
+    }
+    if (!Array.isArray(d.sessions)) throw new Error('response');
+    sessions = d.sessions;
+    live = sessions.find(s => s.status === 'open') || null;
+    authorized = true;
+    $('t-login').hidden = true; $('t-main').hidden = false;
+    const sel = $('t-past'); sel.textContent = '';
+    sessions.forEach(s => { const o = document.createElement('option'); o.value = s.id; o.textContent = s.label + ' (' + String(s.createdAt || '').slice(0, 10) + ')' + (s.status === 'open' ? ' · 진행 중' : ''); sel.appendChild(o); });
+    const selected = options.preferLive ? live : (sessions.find(s => s.id === selectedId) || live);
+    if (selected) sel.value = selected.id;
+    selectDisplay(selected, false);
+    return true;
+  } catch (e) {
+    if (loadEpoch === authLoadEpoch && requestKey === key) {
+      if (!authorized) $('t-login').hidden = false;
+      tErr('서버에 연결하지 못했습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.');
+    }
+    return false;
+  } finally {
+    if (loadEpoch === authLoadEpoch && requestKey === key) $('t-key-save').disabled = false;
+  }
+}
+function renderDisplay() {
+  stopPolling();
+  $('t-live').hidden = !displaySession;
+  updateControls();
+  if (!displaySession) return;
+  $('t-session-state').textContent = displaySession.status === 'open' ? '진행 중' : '받기 종료';
+  $('t-live-label').textContent = displaySession.label;
+  $('t-link').textContent = studentUrl;
+  const q = $('qr'); q.textContent = '';
+  if (window.QRCode) new QRCode(q, { text: studentUrl, width: 240, height: 240 });
+  else q.textContent = 'QR코드를 만들지 못했습니다. 주소를 직접 알려 주세요.';
+  refreshCount();
+  startPolling();
+}
+async function refreshCount() {
+  if (!authorized || !key || !displaySession) return;
+  const epoch = viewEpoch;
+  const target = { ...displaySession };
+  const requestKey = key;
+  const withResponses = revealed;
+  if (inFlightRefresh.has(epoch)) return;
+  inFlightRefresh.add(epoch);
+  try {
+    const d = await apiGet({ action: withResponses ? 'responses' : 'count', session: target.id, key: requestKey });
+    if (!currentView(epoch, target.id, requestKey)) return;
+    if (!d.ok) {
+      if (d.error === 'auth') authFailed(requestKey);
+      else { tErr('답을 불러오지 못했습니다. 잠시 후 다시 확인해 주세요.'); refreshMessage = true; }
+      return;
+    }
+    if (withResponses) {
+      if (!revealed || !Array.isArray(d.responses)) return;
+      $('t-count').textContent = d.responses.length;
+      showCards(d.responses, target.label);
+    } else $('t-count').textContent = d.count;
+    if (refreshMessage) tErr('');
+  } catch (e) {
+    if (currentView(epoch, target.id, requestKey)) { tErr('연결이 끊겨 답을 갱신하지 못했습니다. 인터넷 연결을 확인해 주세요.'); refreshMessage = true; }
+  } finally { inFlightRefresh.delete(epoch); }
+}
+async function newSession() {
+  if (busy || !authorized || !key) return;
+  const label = $('t-label').value.trim(); tErr('');
+  if (!label) { tErr('레이블을 적어 주세요.'); return; }
+  const requestKey = key;
+  const operation = ++operationEpoch;
+  ++authLoadEpoch;
+  busy = true;
+  invalidateView();
+  revealed = false;
+  clearCards();
+  updateControls();
+  try {
+    const d = await apiPost({ action: 'newSession', key: requestKey, label });
+    if (operation !== operationEpoch || key !== requestKey) return;
+    if (!d.ok) {
+      if (d.error === 'auth') authFailed(requestKey);
+      else tErr('수업을 시작하지 못했습니다. 잠시 후 다시 확인해 주세요.');
+      return;
+    }
+    $('t-label').value = '';
+    displaySession = live = null;
+    renderDisplay();
+    const loaded = await teacherLoad({ preferLive: true });
+    if (!loaded && operation === operationEpoch && key === requestKey) tErr('수업 시작 요청은 처리되었습니다. 화면을 새로고침해 상태를 확인해 주세요.');
+  } catch (e) {
+    if (operation === operationEpoch && key === requestKey) tErr('수업 시작 결과를 확인하지 못했습니다. 다시 시작하기 전에 화면을 새로고침해 확인해 주세요.');
+  } finally {
+    if (operation === operationEpoch && key === requestKey) { busy = false; updateControls(); startPolling(); }
+  }
+}
+async function closeSession() {
+  if (busy || !authorized || !key || !live || !displaySession || live.id !== displaySession.id) return;
+  tErr('');
+  const requestKey = key;
+  const selectedId = displaySession.id;
+  const operation = ++operationEpoch;
+  ++authLoadEpoch;
+  busy = true;
+  invalidateView();
+  revealed = false;
+  clearCards();
+  updateControls();
+  try {
+    const d = await apiPost({ action: 'closeSession', key: requestKey });
+    if (operation !== operationEpoch || key !== requestKey) return;
+    if (!d.ok) {
+      if (d.error === 'auth') authFailed(requestKey);
+      else tErr('받기를 종료하지 못했습니다. 잠시 후 다시 확인해 주세요.');
+      return;
+    }
+    if (displaySession && displaySession.id === selectedId) displaySession.status = 'closed';
+    live = null;
+    renderDisplay();
+    const loaded = await teacherLoad({ selectedId });
+    if (!loaded && operation === operationEpoch && key === requestKey) tErr('받기는 종료했습니다. 수업 목록을 갱신하려면 화면을 새로고침해 주세요.');
+  } catch (e) {
+    if (operation === operationEpoch && key === requestKey) tErr('종료 결과를 확인하지 못했습니다. 화면을 새로고침해 상태를 확인해 주세요.');
+  } finally {
+    if (operation === operationEpoch && key === requestKey) { busy = false; updateControls(); startPolling(); }
+  }
+}
+function showPast() {
+  if (busy || !authorized) return;
+  const selected = sessions.find(s => s.id === $('t-past').value);
+  if (!selected) return;
+  tErr('');
+  selectDisplay(selected, true);
+}
+function changeVisibility(show) {
+  if (!authorized || !displaySession || (show && busy)) return;
+  tErr('');
+  invalidateView();
+  revealed = show;
+  clearCards();
+  refreshCount();
+  startPolling();
+}
+function login() {
+  if ($('t-key-save').disabled) return;
+  const value = $('t-key').value;
+  if (!value) { tErr('비밀번호를 입력해 주세요.'); return; }
+  ++operationEpoch;
+  key = value;
+  store(KEY_NAME, value);
+  $('t-key').value = '';
+  clearTeacherView();
+  teacherLoad();
+}
+function logout() {
+  ++authLoadEpoch;
+  ++operationEpoch;
+  key = null;
+  store(KEY_NAME, null);
+  $('t-key').value = '';
+  clearTeacherView();
+  tErr('');
+}
+
+if (isTeacher) {
+  $('teacher').hidden = false;
+  $('t-key-save').onclick = login;
+  $('t-key').onkeydown = event => { if (event.key === 'Enter') { event.preventDefault(); login(); } };
+  $('t-new').onclick = newSession;
+  $('t-reveal').onclick = () => changeVisibility(true);
+  $('t-hide').onclick = () => changeVisibility(false);
+  $('t-close').onclick = closeSession;
+  $('t-past-show').onclick = showPast;
+  $('t-logout').onclick = logout;
+  teacherLoad();
+} else {
+  $('student').hidden = false;
+  $('s-send').onclick = studentSend;
+  $('s-again').onclick = studentLoad;
+  $('s-retry').onclick = studentLoad;
+  $('s-error-retry').onclick = studentLoad;
+  studentLoad();
+}
+</script>
+</body>
+</html>
